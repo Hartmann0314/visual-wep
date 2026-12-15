@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WEPのIV再利用を目で見る</title>
+<meta name="claude:search" content="無線LANの暗号方式WEPの脆弱性を体験する教材。平文・IV・WEP鍵からRC4鍵ストリームとCRC-32のICVを計算して暗号文をバイト単位で表示し、傍受したパケット一覧で同じIVの重複を強調する。同じIVの2パケットの暗号文をXORして鍵ストリームを打ち消し、既知平文から鍵を使わずに別パケットを解読する様子と、24bit IVの誕生日のパラドックスによる衝突をシミュレーションで確かめられる。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=Geist+Mono:wght@400;600&family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#e9eaec,#141517);--card:light-dark(#f8f8f9,#1c1e21);--ink:light-dark(#0c0c0d,#eceef1);--mut:light-dark(#585c64,#9ba1a9);
+--line:light-dark(#c5c8ce,#34373c);--iv:#ff4f00;--ivi:light-dark(#b23400,#ff8a52);--ivs:light-dark(#ffe0cf,#4a1e0a);
+--ks:light-dark(#e1e3f7,#252947);--ksi:light-dark(#373c94,#b1b6ff);--ok:light-dark(#08737a,#45d3db);--oks:light-dark(#d0eff0,#0e3537);
+--bad:light-dark(#be1230,#ff7088);--bads:light-dark(#fbdce1,#47161f);
+--mono:"Geist Mono",ui-monospace,Menlo,Consolas,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Geist","Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font-family:var(--mono)}html{scroll-padding-top:16px}
+h1,h2,h3{margin:0;line-height:1.1;font-weight:700}
+h1{font-size:clamp(30px,4.6vw,48px);letter-spacing:-.01em;text-wrap:balance}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:10px}
+h3{font-size:17px;margin:0 0 8px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:var(--ivi)}
+.wrap{max-width:1240px;margin:auto;padding:0 20px}
+header{padding:28px 0 18px}
+header p{color:var(--mut);margin-top:10px;font-size:17px}
+nav.scroll{display:flex;gap:6px;padding:10px 0 0;white-space:nowrap}
+nav a{flex:none;color:var(--ink);text-decoration:none;border:1px solid var(--line);padding:8px 14px;border-radius:999px;font-size:14px;background:var(--card)}
+nav a:hover{border-color:var(--ink)}
+section{padding:34px 0;border-top:1px solid var(--line)}
+section.lead{border-top:0;padding-top:6px}
+.lede{color:var(--mut)}
+button,select,input,textarea{font:inherit;font-size:16px;color:var(--ink)}
+button{cursor:pointer;min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);font-weight:500}
+button:hover{border-color:var(--ink)}
+button.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.or{background:var(--iv);color:#fff;border-color:var(--iv)}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--iv);outline-offset:2px}
+input[type=text],textarea,select{width:100%;min-height:44px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+textarea{resize:vertical;min-height:78px;font-family:var(--mono)}
+input.mono{font-family:var(--mono)}
+label.f{display:block;font-size:14px;font-weight:700;margin:14px 0 6px}
+label.f span{font-weight:400;color:var(--mut)}
+.hint{font-size:13px;color:var(--mut);margin-top:4px}
+.hint.bad{color:var(--bad)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--card)}
+.seg label{flex:1;text-align:center;cursor:pointer;min-height:44px;display:grid;place-items:center;font-size:14px;border-left:1px solid var(--line);padding:0 6px}
+.seg label:first-child{border-left:0}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label:has(input:checked){background:var(--ink);color:var(--bg);font-weight:700}
+.seg label:has(input:focus-visible){outline:3px solid var(--iv);outline-offset:-3px}
+
+.top{display:grid;grid-template-columns:330px minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:900px){.top{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.panel.dark{background:#0c0c0d;color:#eceef1;border-color:#0c0c0d}
+:root[data-theme=dark] .panel.dark{background:#0a0b0c}
+.ptitle{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.ptitle small{color:var(--mut);font-size:13px}
+
+/* seed + frame strips */
+.strip{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin:10px 0 4px}
+.box{border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.35;display:flex;flex-direction:column;justify-content:center}
+.box b{font-family:var(--mono);font-size:15px;font-weight:600;letter-spacing:.02em}
+.box.iv{background:var(--iv);color:#fff}
+.box.key{background:var(--ink);color:var(--bg)}
+.box.op{background:transparent;font-weight:700;font-size:15px;padding:0 2px}
+.box.ks{background:var(--ks);color:var(--ksi)}
+.box.hd{background:var(--line);color:var(--ink)}
+.box.enc{background:repeating-linear-gradient(135deg,var(--ks) 0 6px,transparent 6px 12px);border:1px solid var(--ksi);color:var(--ksi);flex:1 1 140px}
+.box.ivc{background:var(--ivs);color:var(--ivi);border:2px solid var(--iv)}
+.cap{font-size:13px;color:var(--mut);margin:2px 0 12px}
+.cap strong{color:var(--ivi)}
+
+/* byte tables */
+.bt{border-collapse:separate;border-spacing:3px 3px;margin:0 0 10px -3px;font-family:var(--mono)}
+.bt th{font:700 12px/1.2 "Geist","Noto Sans JP",sans-serif;text-align:left;padding-right:8px;white-space:nowrap;width:104px;color:var(--mut)}
+.bt td{width:34px;min-width:34px;height:30px;text-align:center;font-size:12.5px;border-radius:5px;background:var(--bg);line-height:1.05;padding:2px 0}
+.bt td b{display:block;font-size:15px;font-weight:600}
+.bt td small{display:block;font-size:10.5px;color:var(--mut)}
+.bt tr.ix td{background:none;height:auto;font-size:10.5px;color:var(--mut);padding:0}
+.bt tr.ix td.icv{color:var(--ivi);font-weight:600}
+.bt tr.pt td{background:var(--card);border:1px solid var(--line)}
+.bt tr.ks td{background:var(--ks);color:var(--ksi)}
+.bt tr.ct td{background:var(--ink);color:var(--bg)}
+.bt tr.ct td small{color:inherit;opacity:.7}
+.bt tr.x td{background:var(--ivs);color:var(--ivi)}
+.bt td.icvc{box-shadow:inset 0 -3px 0 var(--iv)}
+.bt td.na{background:none;color:var(--mut);border:1px dashed var(--line)}
+.bt td.ok{background:var(--oks)!important;color:var(--ok)!important}
+.bt td.bad{background:var(--bads)!important;color:var(--bad)!important}
+.bt td.ok small,.bt td.bad small{color:inherit}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mut);margin-top:4px}
+
+.callout{border-radius:10px;padding:12px 14px;margin:12px 0;font-size:15px}
+.callout.ok{background:var(--oks);color:var(--ok)}
+.callout.bad{background:var(--bads);color:var(--bad)}
+.callout.iv{background:var(--ivs);color:var(--ivi)}
+.callout b{color:inherit}
+
+/* log */
+table.log{width:100%;border-collapse:collapse;font-size:14px}
+.log th{text-align:left;font-size:12px;color:var(--mut);font-weight:700;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.log td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+.log td.m{font-family:var(--mono);white-space:nowrap}
+.log tr.dup{background:var(--ivs)}
+.log .ivt{font-family:var(--mono);font-weight:600;background:var(--iv);color:#fff;border-radius:5px;padding:1px 6px;white-space:nowrap}
+.log .tag{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:1px 8px;margin:2px 4px 0 0;white-space:nowrap}
+.tag.d{background:var(--iv);color:#fff}
+.tag.k{background:var(--oks);color:var(--ok)}
+.log .pt{color:var(--mut);font-family:var(--mono);font-size:13px;overflow-wrap:anywhere;min-width:12em}
+.log .dc{color:var(--ok);font-family:var(--mono);font-size:13px;overflow-wrap:anywhere;font-weight:600}
+.log .note{font-size:12px;color:var(--mut)}
+.log button{min-height:36px;padding:4px 10px;font-size:13px;white-space:nowrap}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.chk{display:flex;align-items:center;gap:8px;min-height:44px;font-size:14px;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--iv)}
+
+/* attack */
+.ab{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(max-width:600px){.ab{grid-template-columns:minmax(0,1fr)}}
+.steps{display:grid;gap:16px;margin-top:16px}
+.step{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.step h3 i{font-style:normal;display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--bg);font-size:14px;margin-right:8px}
+.formula{font-family:var(--mono);font-size:15px;background:var(--bg);border-radius:8px;padding:10px 12px;margin:8px 0 12px;overflow-x:auto;white-space:nowrap}
+.formula .c{color:var(--ink);font-weight:600}.formula .k{color:var(--ksi);font-weight:600}.formula .p{color:var(--ok);font-weight:600}.formula s{color:var(--mut);text-decoration-thickness:2px}
+.result{font-family:var(--mono);font-size:18px;font-weight:600;background:var(--oks);color:var(--ok);border-radius:10px;padding:12px 14px;overflow-wrap:anywhere}
+.result.bad{background:var(--bads);color:var(--bad)}
+table.dict{border-collapse:collapse;font-size:14px;margin-top:8px}
+.dict td,.dict th{padding:6px 12px 6px 0;text-align:left;border-bottom:1px solid var(--line)}
+.dict th{font-size:12px;color:var(--mut)}
+
+/* birthday */
+.bd{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+@media(max-width:900px){.bd{grid-template-columns:minmax(0,1fr)}}
+.big{font-size:clamp(34px,5vw,52px);font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums}
+.big small{font-size:16px;font-weight:500;color:var(--mut);margin-left:6px}
+input[type=range]{width:100%;accent-color:var(--iv);min-height:44px}
+.bars{display:grid;gap:6px;margin-top:10px}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:14px;font-variant-numeric:tabular-nums}
+.bar .t{height:22px;background:var(--bg);border-radius:4px;overflow:hidden}
+.bar .t i{display:block;height:100%;background:var(--iv)}
+.bar span:last-child{text-align:right;font-weight:700}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:16px}
+.fact{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.fact .big{font-size:32px}
+.fact p{font-size:14px;color:var(--mut);margin:6px 0 0}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.flow div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;font-size:15px}
+.flow b{display:block;margin-bottom:4px}
+footer{padding:24px 0 40px;color:var(--mut);font-size:13px;border-top:1px solid var(--line)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+@media(max-width:600px){.wrap{padding:0 14px}.bt th{width:60px;font-size:10.5px;white-space:normal;padding-right:4px}.bt td{width:28px;min-width:28px;font-size:11px}.bt td b{font-size:13px}.bt td small{font-size:9.5px}}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <h1>WEPのIV再利用を目で見る</h1>
+  <p>WEPは「24bitのIV＋共通鍵」でRC4の鍵ストリームを作り、平文とXORします。IVが同じなら鍵ストリームも同じ。その2つのパケットから、<b>鍵を知らなくても</b>中身が読めることをバイト単位で確かめます。</p>
+  <nav class="scroll" aria-label="ページ内">
+    <a href="#send">1. 暗号化のしくみ</a><a href="#log">2. 傍受したパケット</a><a href="#attack">3. 鍵なしで解読</a><a href="#birthday">4. IVはすぐ重複する</a><a href="#fix">5. 対策</a>
+  </nav>
+</header>
+
+<main>
+<section class="lead" id="send">
+<div class="wrap top">
+  <form class="panel" id="sender" autocomplete="off">
+    <div class="ptitle"><h3>送信する端末</h3><small>平文を入力して送信</small></div>
+    <label class="f" for="pt">平文 <span id="ptlen"></span></label>
+    <textarea id="pt" rows="3" maxlength="200">Meet me at 10:00. Password is Tulip!88</textarea>
+    <label class="f" for="key">WEP鍵 <span>（全端末で共通・固定）</span></label>
+    <input type="text" class="mono" id="key" value="WEP-secret-13" spellcheck="false">
+    <div class="hint" id="keyhint"></div>
+    <label class="f" for="iv">次に使うIV <span>（24bit・16進）</span></label>
+    <input type="text" class="mono" id="iv" value="4F:A0:14" spellcheck="false">
+    <div class="hint" id="ivhint">IVは自由に書き換えられます</div>
+    <label class="f" id="modelab">送信後のIVの変え方</label>
+    <div class="seg" role="radiogroup" aria-labelledby="modelab">
+      <label><input type="radio" name="mode" value="inc" checked>+1</label>
+      <label><input type="radio" name="mode" value="rnd">ランダム</label>
+      <label><input type="radio" name="mode" value="fix">変えない</label>
+    </div>
+    <div class="btns">
+      <button type="submit" class="pri" id="sendBtn">暗号化して送信</button>
+      <button type="button" class="or" id="reuseBtn">直前と同じIVで送信</button>
+    </div>
+  </form>
+
+  <div class="panel">
+    <div class="ptitle"><h3>RC4のシード（種）</h3><small>IV 3バイト ＋ WEP鍵</small></div>
+    <div class="strip" id="seed"></div>
+    <p class="cap">IVはパケットごとに変わる部分ですが、わずか<strong>24bit</strong>。鍵の部分は全員共通で変わりません。<br>だから <strong>IVが同じ ⇒ シードが同じ ⇒ 鍵ストリームが同じ</strong>。</p>
+    <div class="ptitle"><h3>暗号化（バイトごとのXOR）</h3><small id="glen"></small></div>
+    <div id="sgrid"></div>
+    <div class="legend"><span>下線のあるバイト＝ICV（平文のCRC-32、4バイト）</span><span>暗号文 ＝ (平文‖ICV) ⊕ 鍵ストリーム</span></div>
+    <div class="ptitle" style="margin-top:14px"><h3>電波で飛ぶフレーム</h3><small>誰でも受信できる</small></div>
+    <div class="strip" id="frame"></div>
+    <p class="cap"><strong>IVは暗号化されずに平文のまま</strong>送られます。傍受者は、どのパケットがどのIVを使ったかを一目で知ることができます。</p>
+  </div>
+</div>
+</section>
+
+<section id="log">
+<div class="wrap">
+  <h2>2. 傍受したパケット</h2>
+  <p class="lede">攻撃者が見えるのは IV と暗号文だけです。<b>同じIVの行</b>はオレンジで強調されます。上で「直前と同じIVで送信」を押すか、IVを手で書き換えて重複を作ってみてください。</p>
+  <div class="tools">
+    <label class="chk"><input type="checkbox" id="showPt" checked>送信者だけが知る平文も表示（答え合わせ用）</label>
+    <button type="button" id="clearBtn">一覧を空にする</button>
+  </div>
+  <div class="panel scroll" style="padding:6px 10px"><table class="log" id="logt"></table></div>
+</div>
+</section>
+
+<section id="attack">
+<div class="wrap">
+  <h2>3. 鍵を使わずに解読する</h2>
+  <p class="lede">攻撃者は WEP鍵を一切使いません。使うのは傍受した2つの暗号文と、片方の中身についての推測（既知平文）だけです。</p>
+  <div class="ab panel">
+    <div><label class="f" for="selA" style="margin-top:0">パケットA <span>（中身を推測できるもの）</span></label><select id="selA"></select></div>
+    <div><label class="f" for="selB" style="margin-top:0">パケットB <span>（解読したいもの）</span></label><select id="selB"></select></div>
+  </div>
+  <div id="ivcmp"></div>
+  <div class="steps">
+    <div class="step">
+      <h3><i>1</i>暗号文どうしをXORする</h3>
+      <div class="formula"><span class="c">C<sub>A</sub></span> ⊕ <span class="c">C<sub>B</sub></span> = (P<sub>A</sub> ⊕ <s class="k">KS</s>) ⊕ (P<sub>B</sub> ⊕ <s class="k">KS</s>) = P<sub>A</sub> ⊕ P<sub>B</sub></div>
+      <p>同じIVなら鍵ストリーム KS が打ち消し合い、<b>平文どうしのXOR</b>が手に入ります。最下段（参考：攻撃者には見えない本当の P<sub>A</sub>⊕P<sub>B</sub>）と一致するか確認してください。</p>
+      <div id="g1"></div>
+      <div id="m1"></div>
+    </div>
+    <div class="step">
+      <h3><i>2</i>既知平文から鍵ストリームを取り出す</h3>
+      <div class="formula"><span class="k">KS</span> = <span class="c">C<sub>A</sub></span> ⊕ P<sub>A</sub>　→　<span class="p">P<sub>B</sub></span> = <span class="c">C<sub>B</sub></span> ⊕ <span class="k">KS</span></div>
+      <label class="f" for="guess">パケットAの中身の推測 <span>（攻撃者が自分で送らせたメッセージ、ARPやDHCPなど決まった形のパケットなど）</span></label>
+      <textarea id="guess" rows="2"></textarea>
+      <div class="hint">1文字変えると、その位置のBの解読結果だけが壊れます。ICVもその場で計算されます。</div>
+      <div id="g2" style="margin-top:12px"></div>
+      <h3 style="margin-top:6px">パケットBの解読結果</h3>
+      <div id="res" class="result"></div>
+      <div id="m2"></div>
+      <div class="btns"><button type="button" id="dictBtn">この鍵ストリームを辞書に登録</button></div>
+    </div>
+    <div class="step">
+      <h3><i>3</i>IV ⇒ 鍵ストリームの辞書</h3>
+      <p>一度取り出した鍵ストリームは、<b>同じIVの今後のパケットすべて</b>にそのまま使えます。IVは2<sup>24</sup>通りしかないため、時間をかければ辞書を埋められます（1500バイト分でも約24GB）。登録したIVのパケットは、上の一覧の「辞書で解読」列に中身が出ます。</p>
+      <div id="dict"></div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section id="birthday">
+<div class="wrap">
+  <h2>4. IVは驚くほど早く重複する</h2>
+  <p class="lede">24bitのIVは 16,777,216 通り。多そうに見えますが、ランダムに選ぶと「誕生日のパラドックス」により、<b>約4,800個で50%の確率</b>でどこかの2つが一致します。</p>
+  <div class="bd">
+    <div class="panel">
+      <label class="f" for="n" style="margin-top:0">送信したパケット数 <span id="nlab"></span></label>
+      <input type="range" id="n" min="0" max="20000" step="100" value="4800">
+      <div class="big" id="pbig"></div>
+      <p class="hint">P(重複あり) ≈ 1 − exp(−n(n−1) / 2·2<sup>24</sup>)</p>
+      <div class="bars" id="bars"></div>
+    </div>
+    <div class="panel">
+      <h3>実際に試す</h3>
+      <p>ランダムなIVでパケットを送り続け、最初にIVが重複した時点で止めます。重複した2パケットは一覧に追加され、そのまま解読を試せます。</p>
+      <div class="btns" style="margin-top:0">
+        <button type="button" class="or" id="simBtn">重複するまで送信</button>
+        <button type="button" id="trialBtn">1000回試して平均を見る</button>
+      </div>
+      <div id="simres" style="margin-top:14px"></div>
+    </div>
+  </div>
+  <div class="facts">
+    <div class="fact"><div class="big" id="f1"></div><p>11Mbpsの無線LANで1500バイトのパケットを送り続けたときの毎秒パケット数</p></div>
+    <div class="fact"><div class="big" id="f2"></div><p>カウンタ方式（+1）でも、2<sup>24</sup>個のIVを使い切り、一周して再利用が始まるまでの時間</p></div>
+    <div class="fact"><div class="big" id="f3"></div><p>ランダム方式で、重複が50%の確率で起きるまでの時間</p></div>
+  </div>
+  <p class="hint" style="margin-top:10px">さらに、多くの端末は電源投入時にIVを0から数え直し、同じ鍵を共有する全端末が同じ範囲のIVを使います。そのため実際には、もっと早く重複します。</p>
+</div>
+</section>
+
+<section id="fix">
+<div class="wrap">
+  <h2>5. なぜ致命的で、どう対策されたか</h2>
+  <div class="flow">
+    <div><b>根本原因</b>鍵が固定で、パケットごとに変わる部分がわずか24bitのIVだけ。ストリーム暗号で鍵ストリームを再利用すると、ここで見たように中身が漏れます。</div>
+    <div><b>WEPのほかの欠陥</b>特定のIVからRC4の鍵そのものが推測できる弱点（FMS/PTW攻撃）。CRC-32は線形なので、改ざんしてもICVを合わせられる。リプレイ対策もない。</div>
+    <div><b>TKIP（WPA）</b>パケットごとに鍵を混ぜて作り直し、IVを48bitに拡張しました。WEPと同じハードウェアで動かすための暫定策で、現在は非推奨です。</div>
+    <div><b>WPA2 / WPA3（AES-CCMP・GCMP）</b>接続ごとに鍵を作り、48bitのパケット番号を同じ鍵で二度と使いません。改ざん検知も暗号学的なMICで行います。WEPは使わないことが唯一の対策です。</div>
+  </div>
+</div>
+</section>
+</main>
+
+<footer><div class="wrap">学習用の教材です。計算はすべてこのページの中（ブラウザ内）で行われ、どこにも送信されません。RC4・CRC-32はWEPと同じ方式で計算していますが、802.11ヘッダは図示のみです。</div></footer>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const te=new TextEncoder(),td=new TextDecoder();
+const N=1<<24,MAX=64;
+const h2=x=>x.toString(16).padStart(2,'0').toUpperCase();
+const ivs=iv=>iv.map(h2).join(':');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ch=x=>x>=32&&x<127?String.fromCharCode(x):'·';
+const range=(a,b)=>Array.from({length:b-a},(_,i)=>a+i);
+const num=x=>x.toLocaleString('ja-JP');
+
+function rc4(seed,n){const S=range(0,256);let j=0;
+  for(let i=0;i<256;i++){j=(j+S[i]+seed[i%seed.length])&255;[S[i],S[j]]=[S[j],S[i]]}
+  const o=new Uint8Array(n);let i=0;j=0;
+  for(let k=0;k<n;k++){i=(i+1)&255;j=(j+S[i])&255;[S[i],S[j]]=[S[j],S[i]];o[k]=S[(S[i]+S[j])&255]}
+  return o}
+const CT=new Uint32Array(256);
+for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;CT[n]=c>>>0}
+function crc32(b){let c=0xFFFFFFFF;for(const x of b)c=CT[(c^x)&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+const icv=b=>{const c=crc32(b);return[c&255,c>>>8&255,c>>>16&255,c>>>24&255]};
+const withIcv=pt=>Uint8Array.from([...pt,...icv(pt)]);
+const xor=(a,b)=>{const n=Math.min(a.length,b.length),o=new Uint8Array(n);for(let i=0;i<n;i++)o[i]=a[i]^b[i];return o};
+function encrypt(pt,iv,key){const body=withIcv(pt),ks=rc4([...iv,...key],body.length);return{body,ks,ct:xor(body,ks)}}
+const bytes=s=>{let b=te.encode(s);if(b.length>MAX)b=b.slice(0,MAX);return b};
+function parseKey(s){s=s.trim();
+  if(/^([0-9a-f]{10}|[0-9a-f]{26})$/i.test(s))return s.match(/../g).map(x=>parseInt(x,16));
+  const b=[...te.encode(s)];return b.length===5||b.length===13?b:null}
+function parseIv(s){const h=s.replace(/[^0-9a-f]/gi,'');if(h.length!==6||/[^0-9a-f:\s-]/i.test(s))return null;return h.match(/../g).map(x=>parseInt(x,16))}
+const rndIv=()=>{const v=Math.random()*N|0;return[v>>>16&255,v>>>8&255,v&255]};
+const incIv=iv=>{const v=((iv[0]<<16|iv[1]<<8|iv[2])+1)%N;return[v>>>16&255,v>>>8&255,v&255]};
+
+/* byte table: rows [{l,b,c,t:'txt'?,icv:index,k:i=>class}] */
+function chunk(el){const w=el.clientWidth||700,sm=w<600,lw=sm?66:112;let n=Math.floor((w-lw)/(sm?31:37));n=Math.max(4,Math.min(32,n));return n-n%4}
+function btable(el,rows,len,icvAt){
+  const n=chunk(el);let h='';
+  if(!len){el.innerHTML='<p class="hint">バイトがありません</p>';return}
+  for(let s=0;s<len;s+=n){const r=range(s,Math.min(len,s+n));
+    h+='<table class="bt"><tr class="ix"><th></th>'+r.map(i=>i>=icvAt?'<td class="icv">ICV</td>':`<td>${i}</td>`).join('')+'</tr>';
+    for(const row of rows){
+      h+=`<tr class="${row.c||''}"><th>${row.l}</th>`+r.map(i=>{
+        const v=row.b[i],k=(row.k?row.k(i):'')+(i>=row.icv?' icvc':'');
+        if(v==null)return`<td class="na ${k}">??</td>`;
+        return row.t&&i<row.icv?`<td class="${k}"><b>${esc(ch(v))}</b><small>${h2(v)}</small></td>`:`<td class="${k}">${h2(v)}</td>`
+      }).join('')+'</tr>'}
+    h+='</table>'}
+  el.innerHTML=h}
+
+/* state */
+let key=parseKey($('#key').value),nextIv=parseIv($('#iv').value),log=[],dict=new Map(),seq=0;
+const mode=()=>document.querySelector('input[name=mode]:checked').value;
+
+function addPacket(text,iv,note,k=key){const pt=bytes(text),{ct}=encrypt(pt,iv,k);
+  const p={no:++seq,iv:[...iv],key:[...k],pt,ct,note:note||''};log.push(p);return p}
+
+/* 1. sender */
+function renderSend(){
+  const pt=bytes($('#pt').value),full=te.encode($('#pt').value).length;
+  $('#ptlen').textContent=`${pt.length} バイト`+(full>MAX?`（先頭${MAX}バイトまで使用）`:'');
+  key=parseKey($('#key').value);
+  const kb=te.encode($('#key').value.trim()).length;
+  $('#keyhint').textContent=key?`${key.length===5?'40':'104'}bit 鍵（攻撃者はこの鍵を知りません）`:`5文字か13文字（16進なら10桁か26桁）にしてください（いま${kb}バイト）`;
+  $('#keyhint').className='hint'+(key?'':' bad');
+  const iv=parseIv($('#iv').value);
+  $('#ivhint').textContent=iv?'IVは自由に書き換えられます':'16進6桁で入力してください（例 4F:A0:14）';
+  $('#ivhint').className='hint'+(iv?'':' bad');
+  $('#sendBtn').disabled=$('#reuseBtn').disabled=!(key&&iv);
+  if(!key||!iv)return;
+  nextIv=iv;
+  const{body,ks,ct}=encrypt(pt,iv,key);
+  const kshow=key.map(h2).join(' ');
+  $('#seed').innerHTML=`<div class="box iv">IV（24bit）<b>${iv.map(h2).join(' ')}</b></div><div class="box op">‖</div><div class="box key">WEP鍵（${key.length*8}bit）<b>${kshow}</b></div><div class="box op">→ RC4 →</div><div class="box ks">鍵ストリーム<b>${[...ks.slice(0,6)].map(h2).join(' ')} …</b></div>`;
+  $('#glen').textContent=`平文 ${pt.length} B ＋ ICV 4 B`;
+  btable($('#sgrid'),[
+    {l:'平文 ‖ ICV',b:body,c:'pt',t:1,icv:pt.length},
+    {l:'⊕ 鍵ストリーム',b:ks,c:'ks',icv:pt.length},
+    {l:'= 暗号文',b:ct,c:'ct',icv:pt.length}],body.length,pt.length);
+  $('#frame').innerHTML=`<div class="box hd">802.11<br>ヘッダ</div><div class="box ivc">IV（平文）<b>${ivs(iv)}</b></div><div class="box hd">Key<br>ID 0</div><div class="box enc">暗号化されたデータ<b>${[...ct.slice(0,Math.min(8,pt.length))].map(h2).join(' ')}${pt.length>8?' …':''}</b></div><div class="box enc" style="flex:0 1 auto">暗号化ICV<b>${[...ct.slice(pt.length)].map(h2).join(' ')}</b></div>`;
+}
+function send(iv){if(!key)return;addPacket($('#pt').value,iv,'');
+  const m=mode();nextIv=m==='inc'?incIv(iv):m==='rnd'?rndIv():iv;$('#iv').value=ivs(nextIv);
+  renderSend();renderLog();}
+$('#sender').addEventListener('submit',e=>{e.preventDefault();const iv=parseIv($('#iv').value);if(iv)send(iv)});
+$('#reuseBtn').addEventListener('click',()=>{const last=log[log.length-1];if(!last){const iv=parseIv($('#iv').value);if(iv)send(iv);return}
+  addPacket($('#pt').value,last.iv,'直前と同じIV');const pair=log.filter(p=>ivs(p.iv)===ivs(last.iv));
+  renderLog();setPair(pair[0].no,pair[pair.length-1].no,false)});
+for(const id of['#pt','#key','#iv'])$(id).addEventListener('input',renderSend);
+for(const r of document.querySelectorAll('input[name=mode]'))r.addEventListener('change',()=>{if(r.value==='rnd'&&r.checked){nextIv=rndIv();$('#iv').value=ivs(nextIv);renderSend()}});
+
+/* 2. log */
+function groups(){const m=new Map();for(const p of log){const k=ivs(p.iv);m.set(k,(m.get(k)||[]).concat(p))}return m}
+function dictDecrypt(p){const d=dict.get(ivs(p.iv));if(!d)return null;
+  const n=Math.min(d.length,p.ct.length),dl=p.pt.length;const pl=xor(p.ct.slice(0,n),d);
+  return td.decode(pl.slice(0,Math.min(n,dl)))+(n<dl?' …（ここまで）':'')}
+function renderLog(){
+  const g=groups(),dups=[...g.entries()].filter(([,v])=>v.length>1).map(([k])=>k),show=$('#showPt').checked;
+  if(!log.length){$('#logt').innerHTML='<tr><td class="note">まだパケットがありません。上で送信してください。</td></tr>';renderSelects();return}
+  $('#logt').innerHTML='<tr><th>No.</th><th>IV（平文）</th><th>長さ</th><th>暗号文（先頭12バイト）</th>'+(show?'<th>平文（送信者のみ）</th>':'')+'<th>辞書で解読</th><th></th></tr>'+
+  log.map(p=>{const k=ivs(p.iv),gi=dups.indexOf(k),d=dictDecrypt(p);
+    return`<tr class="${gi>=0?'dup':''}"><td class="m">#${p.no}</td><td><span class="ivt">${k}</span>${gi>=0?`<br><span class="tag d">IV重複 ${g.get(k).length}件</span>`:''}</td><td class="m">${p.ct.length} B</td><td class="m">${[...p.ct.slice(0,12)].map(h2).join(' ')}${p.ct.length>12?' …':''}${p.note?`<div class="note">${esc(p.note)}</div>`:''}</td>${show?`<td class="pt">${esc(td.decode(p.pt))}</td>`:''}<td>${d!=null?`<span class="dc">${esc(d)}</span>`:'<span class="note">—</span>'}</td><td>${gi>=0?`<button type="button" data-no="${p.no}">この組で解読</button>`:''}</td></tr>`}).join('');
+  renderSelects()}
+$('#logt').addEventListener('click',e=>{const b=e.target.closest('button[data-no]');if(!b)return;
+  const p=log.find(x=>x.no===+b.dataset.no),same=log.filter(x=>ivs(x.iv)===ivs(p.iv));
+  const a=same[0]===p?same[1]:same[0];setPair(a.no,p.no,true)});
+$('#showPt').addEventListener('change',renderLog);
+$('#clearBtn').addEventListener('click',()=>{log=[];renderLog();renderAttack()});
+
+/* 3. attack */
+let selA=null,selB=null;
+function renderSelects(){
+  if(!log.find(p=>p.no===selA))selA=log[0]?.no??null;
+  if(!log.find(p=>p.no===selB))selB=log[1]?.no??selA;
+  const cnt=groups();
+  const opts=sel=>log.map(p=>`<option value="${p.no}"${p.no===sel?' selected':''}>#${p.no}　IV ${ivs(p.iv)}${cnt.get(ivs(p.iv)).length>1?'（重複）':''}　${p.ct.length}B</option>`).join('');
+  $('#selA').innerHTML=opts(selA);$('#selB').innerHTML=opts(selB);renderAttack()}
+function setPair(a,b,scroll){selA=a;selB=b;const A=log.find(p=>p.no===a);
+  $('#guess').value=td.decode(A.pt);renderSelects();if(scroll)$('#attack').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
+$('#selA').addEventListener('change',e=>{selA=+e.target.value;renderAttack()});
+$('#selB').addEventListener('change',e=>{selB=+e.target.value;renderAttack()});
+$('#guess').addEventListener('input',renderAttack);
+
+let lastKs=null;
+function renderAttack(){
+  const A=log.find(p=>p.no===selA),B=log.find(p=>p.no===selB);
+  const empty=!A||!B;
+  for(const id of['#g1','#m1','#g2','#m2','#ivcmp'])$(id).innerHTML='';
+  if(empty){$('#res').textContent='パケットを2つ以上傍受すると試せます';$('#res').className='result bad';lastKs=null;renderDict();return}
+  const same=ivs(A.iv)===ivs(B.iv)&&A.key.join()===B.key.join();
+  $('#ivcmp').innerHTML=A===B?'<div class="callout bad">AとBに同じパケットが選ばれています。別のパケットを選んでください。</div>':
+    ivs(A.iv)===ivs(B.iv)?`<div class="callout iv"><b>IVが同じ（${ivs(A.iv)}）</b>：シードが同じなので、両方のパケットは同じ鍵ストリームで暗号化されています。</div>`:
+    `<div class="callout bad"><b>IVが違う</b>（A: ${ivs(A.iv)} / B: ${ivs(B.iv)}）：鍵ストリームが別物なので、以下の計算は失敗します。比べてみてください。</div>`;
+  // step 1
+  const x=xor(A.ct,B.ct),bA=withIcv(A.pt),bB=withIcv(B.pt),truth=xor(bA,bB),L=x.length;
+  const okk=i=>x[i]===truth[i]?'ok':'bad';
+  btable($('#g1'),[
+    {l:'C_A',b:A.ct,c:'ct'},{l:'C_B',b:B.ct,c:'ct'},
+    {l:'C_A ⊕ C_B',b:x,c:'x'},
+    {l:'参考 P_A ⊕ P_B',b:truth,k:okk}],L,Infinity);
+  const m=range(0,L).filter(i=>x[i]===truth[i]).length;
+  $('#m1').innerHTML=m===L?`<div class="callout ok">${L}バイトすべて一致。<b>鍵ストリームが完全に消えました。</b>攻撃者は平文どうしのXORを手にしています。英文なら、これだけでも頻度分析で読めることがあります。</div>`:
+    `<div class="callout bad">一致したのは ${m}/${L} バイトだけ。IVが違うと鍵ストリームは打ち消されません。</div>`;
+  // step 2
+  const g=withIcv(bytes($('#guess').value));
+  const ks=xor(A.ct,g),pB=xor(B.ct,ks),realKs=rc4([...B.iv,...B.key],B.ct.length);
+  lastKs={iv:A.iv,ks};
+  const n=B.ct.length,dl=B.pt.length;
+  btable($('#g2'),[
+    {l:'C_A（傍受）',b:A.ct,c:'ct'},
+    {l:'⊕ 推測した P_A',b:g,c:'pt',t:1,icv:g.length-4},
+    {l:'= 取り出したKS',b:ks,c:'ks',k:i=>i<n?(ks[i]===realKs[i]?'ok':'bad'):''},
+    {l:'C_B（傍受）',b:B.ct,c:'ct'},
+    {l:'⊕ KS = P_B',b:pB,t:1,icv:dl,k:i=>i<pB.length?(pB[i]===bB[i]?'ok':'bad'):''}],
+    Math.max(A.ct.length,g.length,n),Infinity);
+  const got=pB.slice(0,Math.min(pB.length,dl));
+  $('#res').textContent=got.length?td.decode(got)+(pB.length<dl?' ……（ここから先は鍵ストリーム不足）':''):'（解読できたバイトがありません）';
+  let msg,ok=false;
+  if(pB.length>=n){const data=pB.slice(0,dl),ic=icv(data);ok=ic.every((v,i)=>v===pB[dl+i]);
+    msg=ok?`<div class="callout ok"><b>BのICV（CRC-32）が一致しました。</b>推測が正しく、Bを完全に解読できたことを攻撃者自身が確認できます。WEP鍵は一度も使っていません。</div>`:
+      `<div class="callout bad"><b>BのICVが一致しません。</b>推測した平文が違うか、IVが異なります。赤いバイトが誤りの位置です。</div>`}
+  else msg=`<div class="callout iv">取り出せた鍵ストリームは ${pB.length} バイト、Bは ${n} バイト（ICV込み）。<b>先頭 ${Math.min(pB.length,dl)} バイトだけ</b>読めました。長い既知平文ほど多く読めます。</div>`;
+  $('#res').className='result'+(range(0,got.length).every(i=>got[i]===B.pt[i])&&got.length?'':' bad');
+  $('#m2').innerHTML=msg+'<p class="hint">緑＝本当の値と一致、赤＝不一致（色分けは答え合わせ用。攻撃者には見えません）。</p>';
+  renderDict()}
+
+function renderDict(){
+  const rows=[...dict.entries()].map(([k,v])=>{const c=log.filter(p=>ivs(p.iv)===k).length;return`<tr><td><span class="ivt" style="font-family:var(--mono);background:var(--iv);color:#fff;border-radius:5px;padding:1px 6px">${k}</span></td><td>${v.length} バイト</td><td>${c} 件</td><td style="font-family:var(--mono);font-size:13px">${[...v.slice(0,8)].map(h2).join(' ')} …</td></tr>`}).join('');
+  $('#dict').innerHTML=rows?`<table class="dict"><tr><th>IV</th><th>鍵ストリーム長</th><th>一覧中の該当</th><th>先頭</th></tr>${rows}</table><p class="hint">埋まったのは 2<sup>24</sup> 通り中 ${dict.size} 個。</p>`:'<p class="hint">まだ登録されていません。上の「この鍵ストリームを辞書に登録」を押してください。</p>'}
+$('#dictBtn').addEventListener('click',()=>{if(!lastKs)return;const k=ivs(lastKs.iv),o=dict.get(k);
+  if(!o||o.length<lastKs.ks.length)dict.set(k,lastKs.ks);renderLog()});
+
+/* 4. birthday */
+const P=n=>1-Math.exp(-n*(n-1)/(2*N));
+const pct=p=>p<0.001&&p>0?'<0.1%':(p*100).toFixed(p>0.995&&p<1?1:p<0.1?1:0)+'%';
+function renderBd(){const n=+$('#n').value;$('#nlab').textContent=`${num(n)} 個`;
+  $('#pbig').innerHTML=`${pct(P(n))}<small>の確率でIVが重複</small>`;
+  $('#bars').innerHTML=[1000,2000,4823,8000,12000,20000].map(v=>`<div class="bar"><span>${num(v)} 個</span><span class="t"><i style="width:${(P(v)*100).toFixed(1)}%"></i></span><span>${pct(P(v))}</span></div>`).join('')}
+$('#n').addEventListener('input',renderBd);
+function firstCollision(){const seen=new Map();for(let n=1;;n++){const v=Math.random()*N|0;if(seen.has(v))return{a:seen.get(v),b:n,v};seen.set(v,n)}}
+const known=['ARP who-has 192.168.0.1 tell 192.168.0.23 (request)','DHCP REQUEST client=laptop-07 requested-ip=192.168.0.23','DNS query: A record for www.example.com, id=0x1a2b'];
+const secret=['POST /login user=bob&pw=Tulip!88','PIN for the safe: 7319','salary.xlsx: Bob 4,200,000 JPY','ssh root@10.0.0.5 password: kR9#vx'];
+const pick=a=>a[Math.random()*a.length|0];
+$('#simBtn').addEventListener('click',()=>{if(!key){$('#simres').innerHTML='<p class="hint bad">先にWEP鍵を正しく入力してください。</p>';return}
+  const r=firstCollision(),iv=[r.v>>>16&255,r.v>>>8&255,r.v&255];
+  const a=addPacket(pick(known),iv,`ランダムIV ${num(r.a)} 個目（定型パケット）`),b=addPacket(pick(secret),iv,`ランダムIV ${num(r.b)} 個目で重複`);
+  $('#simres').innerHTML=`<div class="big">${num(r.b)}<small>個目で重複</small></div><p>${num(r.a)} 個目と ${num(r.b)} 個目が同じIV <span class="ivt" style="font-family:var(--mono);background:var(--iv);color:#fff;border-radius:5px;padding:1px 6px">${ivs(iv)}</span> を使いました。2つを一覧の #${a.no}・#${b.no} に追加し、解読欄にセットしました。</p><p class="hint">Aは ARP・DHCP・DNS のような決まった形のパケットなので、中身を推測できると仮定しています。</p><div class="btns"><button type="button" id="goAtk">解読を見る</button></div>`;
+  renderLog();setPair(a.no,b.no,false);
+  $('#goAtk').addEventListener('click',()=>$('#attack').scrollIntoView())});
+$('#trialBtn').addEventListener('click',()=>{const r=[];for(let i=0;i<1000;i++)r.push(firstCollision().b);r.sort((a,b)=>a-b);
+  const avg=r.reduce((s,v)=>s+v,0)/r.length;
+  $('#simres').innerHTML=`<div class="big">${num(Math.round(avg))}<small>個（平均）</small></div><p>1000回の試行で、最初の重複までに送ったパケット数：中央値 ${num(r[500])} 個、最短 ${num(r[0])} 個、最長 ${num(r[999])} 個。理論上の期待値は約 ${num(Math.round(Math.sqrt(Math.PI*N/2)))} 個です。</p>`});
+const pps=11e6/8/1500;
+$('#f1').textContent=`約${num(Math.round(pps))}個`;
+$('#f2').textContent=`約${(N/pps/3600).toFixed(1)}時間`;
+$('#f3').textContent=`約${(4823/pps).toFixed(1)}秒`;
+
+/* initial scene: mid-use */
+const k0=key;
+addPacket('Hello from Mallory: this text is known to the attacker!',[0x4F,0xA0,0x11],'攻撃者が送らせたメッセージ（既知平文）',k0);
+addPacket('GET /mail/inbox HTTP/1.1',[0x4F,0xA0,0x12],'',k0);
+addPacket('user=alice&pass=Sakura#2026',[0x4F,0xA0,0x13],'',k0);
+addPacket('Your PIN for the bank is 7319.',[0x4F,0xA0,0x11],'別の端末が同じIVを使用',k0);
+renderSend();renderBd();renderDict();renderLog();setPair(1,4,false);
+
+let rw=0;const ro=new ResizeObserver(()=>{const w=document.body.clientWidth;if(w===rw)return;rw=w;renderSend();renderAttack()});
+ro.observe(document.body);
+}
+</script>
+</body>
+</html>
